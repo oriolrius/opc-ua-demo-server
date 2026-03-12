@@ -23,7 +23,7 @@ nohup uv run server.py > server.log 2>&1 &
 ## Server Info
 
 - **Endpoint**: `opc.tcp://0.0.0.0:4840/opcua/server/`
-- **Namespace**: `http://miimetiq.io` (namespace index: 2)
+- **Namespace**: `http://opcua-demo-server.example.com` (namespace index: 2)
 - **Update Interval**: Every 2 seconds
 - **Variables**:
   - **Temperature**: Node ID `ns=2;i=1001` (18-25 C with random walk)

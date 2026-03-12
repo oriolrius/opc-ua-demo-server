@@ -5,7 +5,7 @@ Provides two variables: temperature and pressure with simulated values
 import asyncio
 import logging
 import random
-from asyncua import Server
+from asyncua import Server, ua
 
 async def main():
     logging.basicConfig(level=logging.INFO)
@@ -17,13 +17,10 @@ async def main():
     server.set_endpoint("opc.tcp://0.0.0.0:4840/opcua/server/")
 
     # Register custom namespace
-    namespace_idx = await server.register_namespace("http://miimetiq.io")
+    namespace_idx = await server.register_namespace("http://opcua-demo-server.example.com")
 
     # Create a folder and add variables with numeric node IDs
     sensors = await server.nodes.objects.add_object(namespace_idx, "Sensors")
-
-    # Use add_variable with numeric node IDs
-    from asyncua import ua
     temperature_node_id = ua.NodeId(1001, namespace_idx)
     pressure_node_id = ua.NodeId(1002, namespace_idx)
 
