@@ -1,0 +1,139 @@
+server:
+  host: 0.0.0.0
+  port: 4840
+  endpoint_path: /opcua/server/
+  namespace: http://opcua-demo-server.example.com
+
+simulation:
+  interval: 2.0  # seconds between updates
+
+nodes:
+  - name: Temperature
+    node_id: 1001
+    data_type: Double
+    initial_value: 20.0
+    writable: true
+    unit: "C"
+    description: "Ambient temperature sensor"
+    simulation:
+      type: sine
+      amplitude: 3.0
+      period: 120.0      # seconds for one full cycle
+      offset: 21.5
+      modifiers:
+        - type: noise
+          std: 0.2
+        - type: clamp
+          min: 18.0
+          max: 25.0
+
+  - name: Pressure
+    node_id: 1002
+    data_type: Double
+    initial_value: 101.3
+    writable: true
+    unit: "kPa"
+    description: "Atmospheric pressure sensor"
+    simulation:
+      type: random_walk
+      step_size: 0.2
+      modifiers:
+        - type: clamp
+          min: 100.0
+          max: 102.0
+
+  - name: Humidity
+    node_id: 1003
+    data_type: Double
+    initial_value: 50.0
+    writable: true
+    unit: "%RH"
+    description: "Relative humidity sensor"
+    simulation:
+      type: sine
+      amplitude: 10.0
+      period: 180.0
+      offset: 50.0
+      modifiers:
+        - type: noise
+          std: 1.0
+        - type: clamp
+          min: 20.0
+          max: 80.0
+
+  - name: FlowRate
+    node_id: 1004
+    data_type: Double
+    initial_value: 0.0
+    writable: true
+    unit: "L/min"
+    description: "Liquid flow rate"
+    simulation:
+      type: sawtooth
+      min: 0.0
+      max: 50.0
+      period: 60.0
+      modifiers:
+        - type: noise
+          std: 0.5
+
+  - name: MotorSpeed
+    node_id: 1005
+    data_type: Double
+    initial_value: 1500.0
+    writable: true
+    unit: "rpm"
+    description: "Motor rotational speed"
+    simulation:
+      type: gaussian
+      mean: 1500.0
+      std: 10.0
+      modifiers:
+        - type: clamp
+          min: 0.0
+          max: 3600.0
+
+  - name: TankLevel
+    node_id: 1006
+    data_type: Double
+    initial_value: 0.0
+    writable: true
+    unit: "%"
+    description: "Tank fill level"
+    simulation:
+      type: triangle
+      min: 10.0
+      max: 90.0
+      period: 120.0
+
+  - name: CompressorState
+    node_id: 1007
+    data_type: Boolean
+    initial_value: false
+    writable: false
+    description: "Compressor on/off state"
+    simulation:
+      type: square
+      period: 30.0
+
+  - name: ProductionCounter
+    node_id: 1008
+    data_type: UInt32
+    initial_value: 0
+    writable: false
+    unit: "units"
+    description: "Cumulative production counter"
+    simulation:
+      type: counter
+      step: 1
+      max: 1000000
+
+  - name: Setpoint
+    node_id: 1009
+    data_type: Double
+    initial_value: 22.0
+    writable: true
+    unit: "C"
+    description: "Temperature control setpoint"
+    simulation:
+      type: constant
