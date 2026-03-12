@@ -5,19 +5,23 @@ A minimal OPC-UA server for testing and development. Provides two simulated sens
 ## Setup
 
 ```bash
-# Install dependencies with uv
-uv venv
-uv pip install asyncua
+uv sync
 ```
 
 ## Run
 
 ```bash
 # Run the server
-uv run server.py
+uv run src/server.py
 
 # Or run in background with logging
-nohup uv run server.py > server.log 2>&1 &
+nohup uv run src/server.py > server.log 2>&1 &
+```
+
+## Test
+
+```bash
+uv run pytest tests/ -v
 ```
 
 ## Server Info
