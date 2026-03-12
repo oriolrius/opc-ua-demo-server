@@ -5,11 +5,12 @@ description = "Simple OPC-UA server for testing"
 requires-python = ">=3.10"
 dependencies = [
     "asyncua>=1.1.0",
+    "click>=8.3.1",
 ]
 
 [dependency-groups]
 dev = [
-    "commitizen>=4.0.0",
+    "commitizen>=4.13.9",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",
 ]

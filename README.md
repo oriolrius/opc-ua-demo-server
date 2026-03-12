@@ -11,11 +11,17 @@ uv sync
 ## Run
 
 ```bash
-# Run the server
+# Run with defaults (console logging)
 uv run src/server.py
 
-# Or run in background with logging
-nohup uv run src/server.py > server.log 2>&1 &
+# Custom port and log level
+uv run src/server.py --port 4841 --log-level DEBUG
+
+# Log to console and file simultaneously
+uv run src/server.py --log-file server.log
+
+# All options
+uv run src/server.py --help
 ```
 
 ## Test
@@ -65,9 +71,6 @@ Pressure: ns=2;i=1002
 ## Monitoring
 
 ```bash
-# Watch server output
-tail -f server.log | grep "Temperature"
-
-# Check if server is running
-ps aux | grep server.py
+# If using --log-file, tail it
+tail -f server.log
 ```
