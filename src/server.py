@@ -72,11 +72,27 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
     server.set_endpoint(endpoint)
     ns = await server.register_namespace(namespace)
 
-    sensors_folder = await server.nodes.objects.add_object(ns, "Sensors")
+    # Build OPC UA folder tree from node configs
+    folders: dict[str, any] = {}
     opcua_nodes: dict[str, any] = {}
+
+    async def get_or_create_folder(path: str):
+        """Recursively create nested OPC UA folders from a slash-separated path."""
+        if path in folders:
+            return folders[path]
+        parts = path.split("/")
+        if len(parts) == 1:
+            folder = await server.nodes.objects.add_object(ns, parts[0])
+        else:
+            parent_path = "/".join(parts[:-1])
+            parent = await get_or_create_folder(parent_path)
+            folder = await parent.add_object(ns, parts[-1])
+        folders[path] = folder
+        return folder
 
     for node_cfg in config.get("nodes", []):
         name = node_cfg["name"]
+        folder_path = node_cfg.get("folder", "Plant")
         data_type = node_cfg.get("data_type", "Double")
         variant_type, python_type = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
 
@@ -93,17 +109,20 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
             initial = proc_cfg.get("initial", 0)
         initial = cast_value(initial, data_type)
 
-        var = await sensors_folder.add_variable(
+        parent = await get_or_create_folder(folder_path)
+        var = await parent.add_variable(
             ua.NodeId(node_cfg["node_id"], ns), name,
             ua.Variant(initial, variant_type),
         )
         if node_cfg.get("writable", False):
             await var.set_writable()
-        opcua_nodes[name] = (var, data_type)
+
+        node_key = f"{folder_path}/{name}"
+        opcua_nodes[node_key] = (var, data_type)
 
         unit = node_cfg.get("unit", "")
-        logger.info("  %s (ns=%d;i=%d) [%s] %s",
-                     name, ns, node_cfg["node_id"], data_type,
+        logger.info("  %s/%s (ns=%d;i=%d) [%s] %s",
+                     folder_path, name, ns, node_cfg["node_id"], data_type,
                      f"({unit})" if unit else "")
 
     logger.info("OPC-UA Server started at %s", endpoint)

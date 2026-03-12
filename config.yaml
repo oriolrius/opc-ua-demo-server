@@ -157,12 +157,16 @@ process:
 # Layer 5: Cross-variable dependence is implicit in process graph above
 # =============================================================================
 nodes:
-  - name: MachineState
+  # --- Plant / Machine ---
+  - name: State
+    folder: Plant/Machine
     node_id: 2001
     data_type: String
     source: $machine_state
 
-  - name: PumpSpeed
+  # --- Plant / Pump ---
+  - name: Speed
+    folder: Plant/Pump
     node_id: 2002
     source: pump_speed
     data_type: Double
@@ -172,7 +176,8 @@ nodes:
       quantization: 1.0
       clamp: [0, 3600]
 
-  - name: PumpCurrent
+  - name: Current
+    folder: Plant/Pump
     node_id: 2003
     source: pump_current
     data_type: Double
@@ -181,7 +186,30 @@ nodes:
       noise_std: 0.1
       clamp: [0, 50]
 
+  - name: LinePressure
+    folder: Plant/Pump
+    node_id: 2007
+    source: line_pressure
+    data_type: Double
+    unit: kPa
+    sensor:
+      noise_std: 0.5
+      clamp: [0, 500]
+
+  # --- Plant / Tank ---
+  - name: Level
+    folder: Plant/Tank
+    node_id: 2006
+    source: tank_level
+    data_type: Double
+    unit: "%"
+    sensor:
+      noise_std: 0.3
+      quantization: 0.5
+      clamp: [0, 100]
+
   - name: InletFlow
+    folder: Plant/Tank
     node_id: 2004
     source: inlet_flow
     data_type: Double
@@ -192,6 +220,7 @@ nodes:
       clamp: [0, 100]
 
   - name: OutletFlow
+    folder: Plant/Tank
     node_id: 2005
     source: outlet_flow
     data_type: Double
@@ -201,26 +230,9 @@ nodes:
       quantization: 0.1
       clamp: [0, 100]
 
-  - name: TankLevel
-    node_id: 2006
-    source: tank_level
-    data_type: Double
-    unit: "%"
-    sensor:
-      noise_std: 0.3
-      quantization: 0.5
-      clamp: [0, 100]
-
-  - name: LinePressure
-    node_id: 2007
-    source: line_pressure
-    data_type: Double
-    unit: kPa
-    sensor:
-      noise_std: 0.5
-      clamp: [0, 500]
-
-  - name: BearingTemperature
+  # --- Plant / Bearing ---
+  - name: Temperature
+    folder: Plant/Bearing
     node_id: 2008
     source: bearing_temperature
     data_type: Double
@@ -231,6 +243,7 @@ nodes:
       clamp: [0, 150]
 
   - name: VibrationRMS
+    folder: Plant/Bearing
     node_id: 2009
     source: vibration_rms
     data_type: Double
@@ -239,12 +252,15 @@ nodes:
       noise_std: 0.05
       clamp: [0, 50]
 
+  # --- Plant / Status ---
   - name: QualityFlag
+    folder: Plant/Status
     node_id: 2010
     data_type: Boolean
     source: $quality_flag
 
   - name: AlarmCode
+    folder: Plant/Status
     node_id: 2011
     data_type: UInt32
     source: $alarm_code
@@ -284,28 +300,28 @@ alarms:
 # =============================================================================
 faults:
   - name: bearing_wear
-    target: VibrationRMS
+    target: Plant/Bearing/VibrationRMS
     type: growing_bias
     rate_per_hour: 0.5
     trigger_after: 600
     duration: 300
 
   - name: temp_sensor_drift
-    target: BearingTemperature
+    target: Plant/Bearing/Temperature
     type: growing_bias
     rate_per_hour: 1.0
     trigger_after: 900
     duration: 600
 
   - name: flow_sensor_stuck
-    target: InletFlow
+    target: Plant/Tank/InletFlow
     type: stuck_at
     value: 23.5
     trigger_after: 1200
     duration: 60
 
   - name: pressure_spike
-    target: LinePressure
+    target: Plant/Pump/LinePressure
     type: spike
     probability: 0.002
     magnitude: 50.0

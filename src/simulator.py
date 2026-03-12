@@ -17,6 +17,12 @@ from faults import FaultInjector
 logger = logging.getLogger("opcua-server.simulator")
 
 
+def _node_key(node_cfg: dict) -> str:
+    """Build the unique key for a node: folder/name."""
+    folder = node_cfg.get("folder", "Plant")
+    return f"{folder}/{node_cfg['name']}"
+
+
 class PlantSimulator:
     def __init__(self, config: dict):
         timing = config.get("timing", {})
@@ -29,14 +35,14 @@ class PlantSimulator:
         # Layer 2 + 4: process dynamics + stochastic disturbances
         self.process = ProcessModel(config["process"], self.physics_dt)
 
-        # Layer 3: sensor models (one per node)
+        # Layer 3: sensor models (keyed by folder/name)
         self.sensors: dict[str, SensorModel] = {}
         for node_cfg in config.get("nodes", []):
             sensor_cfg = node_cfg.get("sensor")
             if sensor_cfg:
-                self.sensors[node_cfg["name"]] = SensorModel(sensor_cfg, self.publish_dt)
+                self.sensors[_node_key(node_cfg)] = SensorModel(sensor_cfg, self.publish_dt)
 
-        # Layer 6: fault injection
+        # Layer 6: fault injection (targets use folder/name paths)
         self.faults = FaultInjector(config.get("faults"))
 
         # Alarm thresholds
@@ -60,26 +66,26 @@ class PlantSimulator:
     def _emit_values(self) -> dict[str, Any]:
         values: dict[str, Any] = {}
         for node_cfg in self.node_configs:
-            name = node_cfg["name"]
+            key = _node_key(node_cfg)
             source = node_cfg.get("source", "")
 
             if source == "$machine_state":
-                values[name] = self.machine.state
+                values[key] = self.machine.state
             elif source == "$quality_flag":
-                values[name] = self._compute_quality()
+                values[key] = self._compute_quality()
             elif source == "$alarm_code":
-                values[name] = self._compute_alarm_code()
+                values[key] = self._compute_alarm_code()
             elif source in self.process.values:
                 raw = self.process.values[source]
                 # Layer 3: sensor model
-                sensor = self.sensors.get(name)
+                sensor = self.sensors.get(key)
                 if sensor:
                     raw = sensor.apply(raw)
                 # Layer 6: fault injection
-                raw = self.faults.apply(name, raw, self.elapsed, self.publish_dt)
-                values[name] = raw
+                raw = self.faults.apply(key, raw, self.elapsed, self.publish_dt)
+                values[key] = raw
             else:
-                logger.warning("Unknown source '%s' for node '%s'", source, name)
+                logger.warning("Unknown source '%s' for node '%s'", source, key)
 
         return values
 
