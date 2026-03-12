@@ -2,19 +2,18 @@
 name = "opcua-server"
 version = "0.1.0"
 description = "Simple OPC-UA server for testing"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
     "asyncua>=1.1.0",
 ]
 
 [dependency-groups]
 dev = [
-    "commitizen>=3.31.0",
+    "commitizen>=4.0.0",
 ]
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "0.1.0"
-version_files = ["pyproject.toml:^version"]
+version_provider = "pep621"
 tag_format = "v$version"
 update_changelog_on_bump = false
