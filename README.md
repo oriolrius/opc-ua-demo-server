@@ -104,9 +104,17 @@ Configurable fault scenarios:
 
 ## Configuration
 
-All plant behavior is defined in `config.yaml`. See the file for the full reference with inline documentation.
+A default `config.yaml` is **bundled inside the package** — the server runs out of the box with no extra files. To customize the plant model:
 
-When running via `uvx` without `--config`, the bundled default configuration is used automatically.
+```bash
+# Dump the bundled default config as a starting point
+opcua-server --dump-config > my-plant.yaml
+
+# Edit my-plant.yaml, then run with it
+opcua-server --config my-plant.yaml
+```
+
+The config file defines all plant behavior: operating modes, process dynamics, sensor models, fault injection, and OPC UA node mappings. See the inline documentation in the bundled config for the full reference.
 
 ## Connection
 

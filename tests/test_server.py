@@ -2,7 +2,7 @@
 OPC-UA protocol integration tests.
 Starts a real server and verifies the folder tree and nodes via OPC-UA client.
 """
-from pathlib import Path
+from importlib import resources
 
 import pytest
 import pytest_asyncio
@@ -11,14 +11,13 @@ from asyncua import Client, Server, ua
 
 from opcua_server.server import DATA_TYPE_MAP, cast_value
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.yaml"
 ENDPOINT = "opc.tcp://localhost:4840/opcua/server/"
 
 
 @pytest_asyncio.fixture
 async def config():
-    with open(CONFIG_PATH) as f:
-        return yaml.safe_load(f)
+    text = resources.files("opcua_server").joinpath("config.yaml").read_text()
+    return yaml.safe_load(text)
 
 
 @pytest_asyncio.fixture
