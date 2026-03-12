@@ -1,6 +1,6 @@
 [project]
 name = "opcua-server"
-version = "1.1.0"
+version = "1.2.0"
 description = "Simple OPC-UA server for testing"
 requires-python = ">=3.10"
 dependencies = [
