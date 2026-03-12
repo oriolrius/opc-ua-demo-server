@@ -1,12 +1,7 @@
 """Tests for fault injection."""
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from faults import Fault, FaultInjector
+from opcua_server.faults import Fault, FaultInjector
 
 
 def test_growing_bias_before_trigger():

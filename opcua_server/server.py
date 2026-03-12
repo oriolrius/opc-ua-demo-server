@@ -6,13 +6,16 @@ The server loads a YAML config that defines a complete layered signal model:
 """
 import asyncio
 import logging
+from importlib import resources
 from pathlib import Path
 
 import click
 import yaml
 from asyncua import Server, ua
 
-from simulator import PlantSimulator
+from .simulator import PlantSimulator
+
+DEFAULT_CONFIG = str(resources.files("opcua_server").joinpath("config.yaml"))
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
@@ -155,14 +158,16 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
 
 
 @click.command()
-@click.option("--config", "config_path", default="config.yaml", show_default=True,
-              type=click.Path(exists=True), help="Path to YAML configuration file.")
+@click.option("--config", "config_path", default=None,
+              type=click.Path(exists=True), help="Path to YAML configuration file. [default: bundled config.yaml]")
 @click.option("--log-level", default="INFO", show_default=True,
               type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"], case_sensitive=False),
               help="Logging level.")
 @click.option("--log-file", default=None, type=click.Path(), help="Also write logs to this file.")
-def main(config_path: str, log_level: str, log_file: str | None):
+def main(config_path: str | None, log_level: str, log_file: str | None):
     """OPC-UA demo server with layered plant simulation."""
+    if config_path is None:
+        config_path = "config.yaml" if Path("config.yaml").exists() else DEFAULT_CONFIG
     config = load_config(config_path)
     asyncio.run(run_server(config, log_level.upper(), log_file))
 

@@ -7,26 +7,41 @@ plant state → actuators/disturbances → dynamic model → ideal variables
 → sensor model → fault injection → OPC UA tags
 ```
 
-## Setup
+## Quick Start (uvx)
+
+Run directly without installing — requires only [uv](https://docs.astral.sh/uv/):
+
+```bash
+# Run with bundled default config
+uvx --from git+https://github.com/oriolrius/opc-ua-demo-server opcua-server
+
+# Custom config
+uvx --from git+https://github.com/oriolrius/opc-ua-demo-server opcua-server --config my-plant.yaml
+
+# All options
+uvx --from git+https://github.com/oriolrius/opc-ua-demo-server opcua-server --help
+```
+
+## Development Setup
 
 ```bash
 uv sync
 ```
 
-## Run
+### Run
 
 ```bash
 # Run with default config
-uv run src/server.py
+uv run opcua-server
 
 # Custom config, debug logging, file output
-uv run src/server.py --config my-plant.yaml --log-level DEBUG --log-file server.log
+uv run opcua-server --config my-plant.yaml --log-level DEBUG --log-file server.log
 
 # All options
-uv run src/server.py --help
+uv run opcua-server --help
 ```
 
-## Test
+### Test
 
 ```bash
 uv run pytest tests/ -v
@@ -90,6 +105,8 @@ Configurable fault scenarios:
 ## Configuration
 
 All plant behavior is defined in `config.yaml`. See the file for the full reference with inline documentation.
+
+When running via `uvx` without `--config`, the bundled default configuration is used automatically.
 
 ## Connection
 

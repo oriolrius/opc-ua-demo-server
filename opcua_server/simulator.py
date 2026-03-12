@@ -9,10 +9,10 @@ Physics runs at physics_dt (fast), sensor emission at publish_dt (slower).
 import logging
 from typing import Any
 
-from machine import MachineStateFSM
-from process import ProcessModel
-from sensors import SensorModel
-from faults import FaultInjector
+from .machine import MachineStateFSM
+from .process import ProcessModel
+from .sensors import SensorModel
+from .faults import FaultInjector
 
 logger = logging.getLogger("opcua-server.simulator")
 

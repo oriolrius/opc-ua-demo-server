@@ -1,12 +1,7 @@
 """Tests for the sensor model layer."""
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from sensors import SensorModel
+from opcua_server.sensors import SensorModel
 
 
 def test_passthrough_no_config():

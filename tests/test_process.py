@@ -1,12 +1,7 @@
 """Tests for process dynamics, disturbances, and dependency resolution."""
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from process import ProcessModel, ProcessVariable, Disturbance, make_dynamics
+from opcua_server.process import ProcessModel, ProcessVariable, Disturbance, make_dynamics
 
 
 def test_first_order_step_response():

@@ -1,10 +1,5 @@
 """Tests for the machine state FSM."""
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from machine import MachineStateFSM
+from opcua_server.machine import MachineStateFSM
 
 MACHINE_CONFIG = {
     "initial_state": "STOPPED",
