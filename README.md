@@ -1,6 +1,11 @@
 # OPC-UA Demo Server
 
-A YAML-configured OPC-UA server for testing and development. Exposes simulated industrial sensor variables with configurable signal generators.
+A YAML-configured OPC-UA server with a **layered industrial signal simulator**. Instead of random noise, it models actual process physics:
+
+```
+plant state → actuators/disturbances → dynamic model → ideal variables
+→ sensor model → fault injection → OPC UA tags
+```
 
 ## Setup
 
@@ -11,14 +16,11 @@ uv sync
 ## Run
 
 ```bash
-# Run with default config (config.yaml)
+# Run with default config
 uv run src/server.py
 
-# Custom config file
-uv run src/server.py --config my-config.yaml
-
-# With debug logging and file output
-uv run src/server.py --log-level DEBUG --log-file server.log
+# Custom config, debug logging, file output
+uv run src/server.py --config my-plant.yaml --log-level DEBUG --log-file server.log
 
 # All options
 uv run src/server.py --help
@@ -30,75 +32,66 @@ uv run src/server.py --help
 uv run pytest tests/ -v
 ```
 
+## Architecture — 6 Layers
+
+### Layer 1: Operating Modes
+Finite state machine cycling through `STOPPED → STARTING → RUNNING → STOPPING → STOPPED` (plus `FAULT`). All process dynamics depend on the current state.
+
+### Layer 2: Process Dynamics
+Transfer functions via [python-control](https://python-control.readthedocs.io):
+- **First-order** `K/(τs+1)` — thermal inertia, flow response, motor spinup
+- **Second-order** `Kωn²/(s²+2ζωns+ωn²)` — vibration, oscillatory behavior
+- **Integrator** `K/s` — tank levels, accumulators
+
+Variables are **topologically sorted** so dependencies resolve correctly (e.g., `pump_speed → inlet_flow → tank_level`).
+
+### Layer 3: Sensor Model
+Transforms ideal process values into realistic measurements:
+- Gaussian measurement noise
+- Butterworth low-pass filter ([scipy.signal](https://docs.scipy.org/doc/scipy/reference/signal.html))
+- ADC quantization
+- Deadband suppression
+- Physical range clamping
+
+### Layer 4: Stochastic Disturbances
+Ornstein-Uhlenbeck SDEs for colored noise with mean reversion — much more realistic than white noise for modeling drift, fluctuations, and process variability.
+
+### Layer 5: Cross-Variable Dependence
+Variables feed into each other through the process graph:
+- `pump_speed` drives `inlet_flow`, `pump_current`, `line_pressure`, `bearing_temperature`, `vibration_rms`
+- `inlet_flow - outlet_flow` drives `tank_level`
+- `bearing_temperature` and `vibration_rms` drive alarm thresholds
+
+### Layer 6: Fault Injection
+Configurable fault scenarios:
+| Type | Description |
+|------|-------------|
+| `growing_bias` | Slow calibration drift |
+| `stuck_at` | Sensor frozen at fixed value |
+| `dropout` | Intermittent signal loss |
+| `spike` | Random transient spikes |
+
+## Default Plant Model
+
+| Node | ID | Type | Source | Description |
+|------|----|------|--------|-------------|
+| MachineState | 2001 | String | FSM | Operating mode |
+| PumpSpeed | 2002 | Double | 1st-order + OU noise | Motor speed (rpm) |
+| PumpCurrent | 2003 | Double | 1st-order from speed | Electrical load (A) |
+| InletFlow | 2004 | Double | 1st-order from speed | Flow rate (L/min) |
+| OutletFlow | 2005 | Double | 1st-order + OU noise | Drain flow (L/min) |
+| TankLevel | 2006 | Double | Integrator (net flow) | Fill level (%) |
+| LinePressure | 2007 | Double | 1st-order from speed | Line pressure (kPa) |
+| BearingTemperature | 2008 | Double | 1st-order, τ=60s | Thermal model (C) |
+| VibrationRMS | 2009 | Double | 2nd-order from speed | Structural vibration (mm/s) |
+| QualityFlag | 2010 | Boolean | Derived | True when RUNNING + no alarms |
+| AlarmCode | 2011 | UInt32 | Derived | Bitfield alarm code |
+
 ## Configuration
 
-All nodes and simulation parameters are defined in `config.yaml`. See the file for the full example with 9 pre-configured variables.
+All plant behavior is defined in `config.yaml`. See the file for the full reference with inline documentation.
 
-### Simulation Types
-
-| Type | Description | Key Parameters |
-|------|-------------|----------------|
-| `sine` | Sinusoidal wave | `amplitude`, `period`, `offset` |
-| `sawtooth` | Linear ramp, resets at period | `min`, `max`, `period` |
-| `triangle` | Ramp up then down | `min`, `max`, `period` |
-| `square` | Alternates high/low | `period`, `high`, `low` |
-| `random_walk` | Cumulative random steps | `step_size` |
-| `gaussian` | Random around mean | `mean`, `std` |
-| `counter` | Incrementing counter | `step`, `max` |
-| `constant` | Fixed value | _(none)_ |
-
-### Modifiers
-
-Applied on top of any signal generator:
-
-| Modifier | Description | Parameters |
-|----------|-------------|------------|
-| `noise` | Additive Gaussian noise | `std` |
-| `clamp` | Hard min/max limits | `min`, `max` |
-
-### Supported Data Types
-
-`Boolean`, `Byte`, `SByte`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Float`, `Double`, `String`
-
-### Example Node Definition
-
-```yaml
-nodes:
-  - name: Temperature
-    node_id: 1001
-    data_type: Double
-    initial_value: 20.0
-    writable: true
-    unit: "C"
-    description: "Ambient temperature sensor"
-    simulation:
-      type: sine
-      amplitude: 3.0
-      period: 120.0
-      offset: 21.5
-      modifiers:
-        - type: noise
-          std: 0.2
-        - type: clamp
-          min: 18.0
-          max: 25.0
-```
-
-## Default Variables
-
-| Name | Node ID | Type | Unit | Simulation |
-|------|---------|------|------|------------|
-| Temperature | `ns=2;i=1001` | Double | C | sine + noise |
-| Pressure | `ns=2;i=1002` | Double | kPa | random walk |
-| Humidity | `ns=2;i=1003` | Double | %RH | sine + noise |
-| FlowRate | `ns=2;i=1004` | Double | L/min | sawtooth + noise |
-| MotorSpeed | `ns=2;i=1005` | Double | rpm | gaussian |
-| TankLevel | `ns=2;i=1006` | Double | % | triangle |
-| CompressorState | `ns=2;i=1007` | Boolean | - | square |
-| ProductionCounter | `ns=2;i=1008` | UInt32 | units | counter |
-| Setpoint | `ns=2;i=1009` | Double | C | constant |
-
-## Connection Examples
+## Connection
 
 ```
 opc.tcp://localhost:4840/opcua/server/

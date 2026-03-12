@@ -1,139 +1,313 @@
+# =============================================================================
+# OPC-UA Demo Server — Plant Simulation Configuration
+#
+# Architecture:
+#   plant state → actuators/disturbances → dynamic model → ideal variables
+#   → sensor model → fault injection → OPC UA tags
+# =============================================================================
+
 server:
   host: 0.0.0.0
   port: 4840
   endpoint_path: /opcua/server/
   namespace: http://opcua-demo-server.example.com
 
-simulation:
-  interval: 2.0  # seconds between updates
+timing:
+  physics_dt: 0.1      # physics simulation step (seconds)
+  publish_dt: 1.0      # OPC UA publish interval (seconds)
 
+# =============================================================================
+# Layer 1: Operating modes (finite state machine)
+# =============================================================================
+machine:
+  initial_state: STOPPED
+  states:
+    STOPPED:
+      duration: 10.0
+      next: STARTING
+    STARTING:
+      duration: 15.0
+      next: RUNNING
+    RUNNING:
+      duration: 300.0
+      next: STOPPING
+    STOPPING:
+      duration: 10.0
+      next: STOPPED
+    FAULT:
+      duration: 30.0
+      next: STOPPED
+
+# =============================================================================
+# Layer 2 + 4: Process dynamics and stochastic disturbances
+#
+# Each variable uses python-control transfer functions:
+#   first_order:  K / (τs + 1)           — thermal inertia, flow response
+#   second_order: Kωn² / (s² + 2ζωns + ωn²) — oscillatory (vibration)
+#   integrator:   K / s                   — tank levels, counters
+#
+# Disturbances use Ornstein-Uhlenbeck SDE (colored noise with mean reversion)
+# or simple white Gaussian noise.
+# =============================================================================
+process:
+  # --- Root variables: driven by machine state setpoints ---
+  pump_speed:
+    dynamics: first_order
+    time_constant: 3.0       # seconds — motor spinup lag
+    gain: 1.0
+    setpoints:
+      STOPPED: 0.0
+      STARTING: 800.0
+      RUNNING: 1450.0
+      STOPPING: 0.0
+      FAULT: 0.0
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 0.5             # mean reversion rate
+      sigma: 15.0            # noise intensity
+    limits: [0, 3600]
+
+  outlet_flow:
+    dynamics: first_order
+    time_constant: 2.0
+    gain: 1.0
+    setpoints:
+      STOPPED: 0.0
+      STARTING: 5.0
+      RUNNING: 35.0
+      STOPPING: 10.0
+      FAULT: 0.0
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 0.8
+      sigma: 0.3
+    limits: [0, 100]
+
+  # --- Dependent variables: driven by other process variables ---
+  pump_current:
+    dynamics: first_order
+    time_constant: 0.5       # fast electrical response
+    gain: 0.02               # A per rpm
+    input: pump_speed
+    disturbance:
+      type: white
+      sigma: 0.3
+    limits: [0, 50]
+
+  inlet_flow:
+    dynamics: first_order
+    time_constant: 1.5
+    gain: 0.033              # L/min per rpm
+    input: pump_speed
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 1.0
+      sigma: 0.4
+    limits: [0, 100]
+
+  line_pressure:
+    dynamics: first_order
+    time_constant: 0.8
+    gain: 0.15               # kPa per rpm
+    input: pump_speed
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 2.0
+      sigma: 1.0
+    limits: [0, 500]
+
+  bearing_temperature:
+    dynamics: first_order
+    time_constant: 60.0      # thermal inertia — very slow
+    gain: 0.02               # °C per rpm
+    input: pump_speed
+    base: 25.0               # ambient temperature offset
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 0.1
+      sigma: 0.1
+    limits: [15, 150]
+
+  vibration_rms:
+    dynamics: second_order
+    natural_freq: 2.0        # Hz — structural resonance
+    damping: 0.7
+    gain: 0.003              # mm/s per rpm
+    input: pump_speed
+    disturbance:
+      type: ornstein_uhlenbeck
+      theta: 3.0
+      sigma: 0.15
+    limits: [0, 50]
+
+  # --- Integrator: level depends on net flow ---
+  tank_level:
+    dynamics: integrator
+    gain: 0.01               # %/s per L/min of net flow
+    inputs:
+      - source: inlet_flow
+        gain: 1.0
+      - source: outlet_flow
+        gain: -1.0
+    limits: [0, 100]
+    initial: 50.0
+
+# =============================================================================
+# Layer 3: Sensor models (noise, quantization, filtering, clamp)
+# Layer 5: Cross-variable dependence is implicit in process graph above
+# =============================================================================
 nodes:
-  - name: Temperature
-    node_id: 1001
-    data_type: Double
-    initial_value: 20.0
-    writable: true
-    unit: "C"
-    description: "Ambient temperature sensor"
-    simulation:
-      type: sine
-      amplitude: 3.0
-      period: 120.0      # seconds for one full cycle
-      offset: 21.5
-      modifiers:
-        - type: noise
-          std: 0.2
-        - type: clamp
-          min: 18.0
-          max: 25.0
+  - name: MachineState
+    node_id: 2001
+    data_type: String
+    source: $machine_state
 
-  - name: Pressure
-    node_id: 1002
+  - name: PumpSpeed
+    node_id: 2002
+    source: pump_speed
     data_type: Double
-    initial_value: 101.3
-    writable: true
-    unit: "kPa"
-    description: "Atmospheric pressure sensor"
-    simulation:
-      type: random_walk
-      step_size: 0.2
-      modifiers:
-        - type: clamp
-          min: 100.0
-          max: 102.0
+    unit: rpm
+    sensor:
+      noise_std: 3.0
+      quantization: 1.0
+      clamp: [0, 3600]
 
-  - name: Humidity
-    node_id: 1003
+  - name: PumpCurrent
+    node_id: 2003
+    source: pump_current
     data_type: Double
-    initial_value: 50.0
-    writable: true
-    unit: "%RH"
-    description: "Relative humidity sensor"
-    simulation:
-      type: sine
-      amplitude: 10.0
-      period: 180.0
-      offset: 50.0
-      modifiers:
-        - type: noise
-          std: 1.0
-        - type: clamp
-          min: 20.0
-          max: 80.0
+    unit: A
+    sensor:
+      noise_std: 0.1
+      clamp: [0, 50]
 
-  - name: FlowRate
-    node_id: 1004
+  - name: InletFlow
+    node_id: 2004
+    source: inlet_flow
     data_type: Double
-    initial_value: 0.0
-    writable: true
-    unit: "L/min"
-    description: "Liquid flow rate"
-    simulation:
-      type: sawtooth
-      min: 0.0
-      max: 50.0
-      period: 60.0
-      modifiers:
-        - type: noise
-          std: 0.5
+    unit: L/min
+    sensor:
+      noise_std: 0.2
+      quantization: 0.1
+      clamp: [0, 100]
 
-  - name: MotorSpeed
-    node_id: 1005
+  - name: OutletFlow
+    node_id: 2005
+    source: outlet_flow
     data_type: Double
-    initial_value: 1500.0
-    writable: true
-    unit: "rpm"
-    description: "Motor rotational speed"
-    simulation:
-      type: gaussian
-      mean: 1500.0
-      std: 10.0
-      modifiers:
-        - type: clamp
-          min: 0.0
-          max: 3600.0
+    unit: L/min
+    sensor:
+      noise_std: 0.2
+      quantization: 0.1
+      clamp: [0, 100]
 
   - name: TankLevel
-    node_id: 1006
+    node_id: 2006
+    source: tank_level
     data_type: Double
-    initial_value: 0.0
-    writable: true
     unit: "%"
-    description: "Tank fill level"
-    simulation:
-      type: triangle
-      min: 10.0
-      max: 90.0
-      period: 120.0
+    sensor:
+      noise_std: 0.3
+      quantization: 0.5
+      clamp: [0, 100]
 
-  - name: CompressorState
-    node_id: 1007
-    data_type: Boolean
-    initial_value: false
-    writable: false
-    description: "Compressor on/off state"
-    simulation:
-      type: square
-      period: 30.0
-
-  - name: ProductionCounter
-    node_id: 1008
-    data_type: UInt32
-    initial_value: 0
-    writable: false
-    unit: "units"
-    description: "Cumulative production counter"
-    simulation:
-      type: counter
-      step: 1
-      max: 1000000
-
-  - name: Setpoint
-    node_id: 1009
+  - name: LinePressure
+    node_id: 2007
+    source: line_pressure
     data_type: Double
-    initial_value: 22.0
-    writable: true
-    unit: "C"
-    description: "Temperature control setpoint"
-    simulation:
-      type: constant
+    unit: kPa
+    sensor:
+      noise_std: 0.5
+      clamp: [0, 500]
+
+  - name: BearingTemperature
+    node_id: 2008
+    source: bearing_temperature
+    data_type: Double
+    unit: C
+    sensor:
+      noise_std: 0.2
+      quantization: 0.1
+      clamp: [0, 150]
+
+  - name: VibrationRMS
+    node_id: 2009
+    source: vibration_rms
+    data_type: Double
+    unit: mm/s
+    sensor:
+      noise_std: 0.05
+      clamp: [0, 50]
+
+  - name: QualityFlag
+    node_id: 2010
+    data_type: Boolean
+    source: $quality_flag
+
+  - name: AlarmCode
+    node_id: 2011
+    data_type: UInt32
+    source: $alarm_code
+
+# =============================================================================
+# Alarm thresholds (bitfield codes OR'd together into AlarmCode)
+# =============================================================================
+alarms:
+  - source: bearing_temperature
+    condition: ">"
+    threshold: 80.0
+    code: 1    # bit 0: high bearing temperature
+
+  - source: vibration_rms
+    condition: ">"
+    threshold: 10.0
+    code: 2    # bit 1: high vibration
+
+  - source: tank_level
+    condition: "<"
+    threshold: 10.0
+    code: 4    # bit 2: low tank level
+
+  - source: tank_level
+    condition: ">"
+    threshold: 95.0
+    code: 8    # bit 3: high tank level
+
+# =============================================================================
+# Layer 6: Fault injection scenarios
+#
+# Types:
+#   growing_bias — slow calibration drift (rate_per_hour)
+#   stuck_at     — sensor frozen at a fixed value
+#   dropout      — intermittent signal loss (holds last good value)
+#   spike        — random transient spikes
+# =============================================================================
+faults:
+  - name: bearing_wear
+    target: VibrationRMS
+    type: growing_bias
+    rate_per_hour: 0.5
+    trigger_after: 600
+    duration: 300
+
+  - name: temp_sensor_drift
+    target: BearingTemperature
+    type: growing_bias
+    rate_per_hour: 1.0
+    trigger_after: 900
+    duration: 600
+
+  - name: flow_sensor_stuck
+    target: InletFlow
+    type: stuck_at
+    value: 23.5
+    trigger_after: 1200
+    duration: 60
+
+  - name: pressure_spike
+    target: LinePressure
+    type: spike
+    probability: 0.002
+    magnitude: 50.0
+    trigger_after: 0
+    duration: .inf

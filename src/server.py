@@ -1,17 +1,18 @@
 """
-OPC-UA Demo Server
-Exposes simulated industrial variables defined in a YAML configuration file.
+OPC-UA Demo Server — publishes plant simulation values.
+
+The server loads a YAML config that defines a complete layered signal model:
+  plant state → process dynamics → sensor model → fault injection → OPC UA
 """
 import asyncio
 import logging
-import time
 from pathlib import Path
 
 import click
 import yaml
 from asyncua import Server, ua
 
-from simulation import simulate
+from simulator import PlantSimulator
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
@@ -35,22 +36,26 @@ def setup_logging(level: str, log_file: str | None = None):
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if log_file:
         handlers.append(logging.FileHandler(log_file))
-    logging.basicConfig(level=getattr(logging, level), format=LOG_FORMAT, handlers=handlers)
+    logging.basicConfig(level=logging.WARNING, format=LOG_FORMAT, handlers=handlers)
+    # Our logger at the requested level; asyncua stays at WARNING
+    logging.getLogger("opcua-server").setLevel(getattr(logging, level))
 
 
-def load_config(config_path: str) -> dict:
-    with open(config_path) as f:
+def load_config(path: str) -> dict:
+    with open(path) as f:
         return yaml.safe_load(f)
 
 
 def cast_value(value, data_type: str):
-    """Cast a simulated value to the appropriate Python type for OPC-UA."""
+    """Cast to native Python type that asyncua accepts (no numpy types)."""
     _, python_type = DATA_TYPE_MAP.get(data_type, (None, float))
     if python_type is bool:
-        return bool(round(value))
+        return bool(int(value)) if isinstance(value, (int, float)) else bool(value)
     if python_type is int:
-        return int(round(value))
-    return python_type(value)
+        return int(round(float(value))) if not isinstance(value, str) else int(value)
+    if python_type is str:
+        return str(value)
+    return float(value)
 
 
 async def run_server(config: dict, log_level: str, log_file: str | None):
@@ -58,79 +63,76 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
     logger = logging.getLogger("opcua-server")
 
     srv_cfg = config["server"]
-    host = srv_cfg.get("host", "0.0.0.0")
-    port = srv_cfg.get("port", 4840)
-    endpoint_path = srv_cfg.get("endpoint_path", "/opcua/server/")
-    namespace = srv_cfg.get("namespace", "http://opcua-demo-server.example.com")
-    interval = config.get("simulation", {}).get("interval", 2.0)
+    endpoint = f"opc.tcp://{srv_cfg['host']}:{srv_cfg['port']}{srv_cfg['endpoint_path']}"
+    namespace = srv_cfg["namespace"]
 
-    endpoint = f"opc.tcp://{host}:{port}{endpoint_path}"
-
+    # --- OPC UA server setup ---
     server = Server()
     await server.init()
     server.set_endpoint(endpoint)
     ns = await server.register_namespace(namespace)
 
-    # Create nodes from config
-    sensors = await server.nodes.objects.add_object(ns, "Sensors")
-    node_entries = []
+    sensors_folder = await server.nodes.objects.add_object(ns, "Sensors")
+    opcua_nodes: dict[str, any] = {}
 
     for node_cfg in config.get("nodes", []):
         name = node_cfg["name"]
-        node_id = node_cfg["node_id"]
         data_type = node_cfg.get("data_type", "Double")
-        initial = node_cfg.get("initial_value", 0)
-        writable = node_cfg.get("writable", True)
+        variant_type, python_type = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
 
-        variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
+        # Determine initial value
+        source = node_cfg.get("source", "")
+        if source == "$machine_state":
+            initial = config["machine"]["initial_state"]
+        elif source == "$quality_flag":
+            initial = False
+        elif source == "$alarm_code":
+            initial = 0
+        else:
+            proc_cfg = config.get("process", {}).get(source, {})
+            initial = proc_cfg.get("initial", 0)
         initial = cast_value(initial, data_type)
 
-        var = await sensors.add_variable(
-            ua.NodeId(node_id, ns), name,
+        var = await sensors_folder.add_variable(
+            ua.NodeId(node_cfg["node_id"], ns), name,
             ua.Variant(initial, variant_type),
         )
-
-        if writable:
+        if node_cfg.get("writable", False):
             await var.set_writable()
-
-        sim_cfg = node_cfg.get("simulation", {})
-        node_entries.append({
-            "var": var,
-            "name": name,
-            "data_type": data_type,
-            "sim_type": sim_cfg.get("type", "constant"),
-            "sim_params": {k: v for k, v in sim_cfg.items() if k not in ("type", "modifiers")},
-            "modifiers": sim_cfg.get("modifiers", []),
-        })
+        opcua_nodes[name] = (var, data_type)
 
         unit = node_cfg.get("unit", "")
-        logger.info("  %s (ns=%d;i=%d) [%s] %s = %s",
-                     name, ns, node_id, data_type, f"({unit})" if unit else "", initial)
+        logger.info("  %s (ns=%d;i=%d) [%s] %s",
+                     name, ns, node_cfg["node_id"], data_type,
+                     f"({unit})" if unit else "")
 
     logger.info("OPC-UA Server started at %s", endpoint)
     logger.info("Namespace: %s (index: %d)", namespace, ns)
-    logger.info("Nodes: %d, update interval: %.1fs", len(node_entries), interval)
+    logger.info("Nodes: %d", len(opcua_nodes))
 
-    t0 = time.monotonic()
+    # --- Plant simulator ---
+    sim = PlantSimulator(config)
+    publish_dt = config.get("timing", {}).get("publish_dt", 1.0)
+
+    logger.info("Simulator: physics_dt=%.2fs, publish_dt=%.1fs, faults=%d",
+                sim.physics_dt, publish_dt, sum(len(v) for v in sim.faults.faults.values()))
 
     async with server:
         while True:
-            await asyncio.sleep(interval)
-            t = time.monotonic() - t0
+            await asyncio.sleep(publish_dt)
+            values = sim.step()
 
-            values = {}
-            for entry in node_entries:
-                current = await entry["var"].get_value()
-                # For bool, convert to numeric for simulation then cast back
-                if isinstance(current, bool):
-                    current = float(current)
-                raw = simulate(entry["sim_type"], t, float(current),
-                               entry["sim_params"], entry["modifiers"])
-                value = cast_value(raw, entry["data_type"])
-                await entry["var"].write_value(value)
-                values[entry["name"]] = value
+            for name, value in values.items():
+                if name in opcua_nodes:
+                    var, data_type = opcua_nodes[name]
+                    variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
+                    casted = cast_value(value, data_type)
+                    await var.write_value(ua.Variant(casted, variant_type))
 
-            logger.debug("t=%.1f %s", t, values)
+            logger.debug("[%s] t=%.0fs %s",
+                         sim.machine.state, sim.elapsed,
+                         {k: (f"{v:.2f}" if isinstance(v, float) else v)
+                          for k, v in values.items()})
 
 
 @click.command()
@@ -141,7 +143,7 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
               help="Logging level.")
 @click.option("--log-file", default=None, type=click.Path(), help="Also write logs to this file.")
 def main(config_path: str, log_level: str, log_file: str | None):
-    """OPC-UA demo server with YAML-configured simulated variables."""
+    """OPC-UA demo server with layered plant simulation."""
     config = load_config(config_path)
     asyncio.run(run_server(config, log_level.upper(), log_file))
 

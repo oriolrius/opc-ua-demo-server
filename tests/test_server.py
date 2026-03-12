@@ -1,28 +1,59 @@
 """
-Integration tests for the OPC-UA server.
-Starts a real server and connects to it via OPC-UA protocol.
+OPC-UA protocol integration tests.
+Starts a real server and verifies nodes via OPC-UA client.
 """
+import sys
+from pathlib import Path
+
 import pytest
 import pytest_asyncio
+import yaml
 from asyncua import Client, Server, ua
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from server import DATA_TYPE_MAP, cast_value
+
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.yaml"
 ENDPOINT = "opc.tcp://localhost:4840/opcua/server/"
-NAMESPACE = "http://opcua-demo-server.example.com"
 
 
 @pytest_asyncio.fixture
-async def opcua_server():
+async def config():
+    with open(CONFIG_PATH) as f:
+        return yaml.safe_load(f)
+
+
+@pytest_asyncio.fixture
+async def opcua_server(config):
     server = Server()
     await server.init()
     server.set_endpoint(ENDPOINT)
 
-    ns = await server.register_namespace(NAMESPACE)
-
+    ns = await server.register_namespace(config["server"]["namespace"])
     sensors = await server.nodes.objects.add_object(ns, "Sensors")
-    temp = await sensors.add_variable(ua.NodeId(1001, ns), "Temperature", 20.0)
-    pres = await sensors.add_variable(ua.NodeId(1002, ns), "Pressure", 101.3)
-    await temp.set_writable()
-    await pres.set_writable()
+
+    for node_cfg in config["nodes"]:
+        data_type = node_cfg.get("data_type", "Double")
+        variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
+
+        source = node_cfg.get("source", "")
+        if source == "$machine_state":
+            initial = config["machine"]["initial_state"]
+        elif source == "$quality_flag":
+            initial = False
+        elif source == "$alarm_code":
+            initial = 0
+        else:
+            proc_cfg = config.get("process", {}).get(source, {})
+            initial = proc_cfg.get("initial", 0)
+        initial = cast_value(initial, data_type)
+
+        var = await sensors.add_variable(
+            ua.NodeId(node_cfg["node_id"], ns), node_cfg["name"],
+            ua.Variant(initial, variant_type),
+        )
+        if node_cfg.get("writable", False):
+            await var.set_writable()
 
     async with server:
         yield server
@@ -35,48 +66,42 @@ async def opcua_client(opcua_server):
         yield client
 
 
-async def test_connect_and_read_namespace(opcua_client):
+async def test_namespace_registered(opcua_client, config):
     namespaces = await opcua_client.get_namespace_array()
-    assert NAMESPACE in namespaces
+    assert config["server"]["namespace"] in namespaces
 
 
-async def test_read_temperature(opcua_client):
-    ns = await opcua_client.get_namespace_index(NAMESPACE)
-    node = opcua_client.get_node(ua.NodeId(1001, ns))
+async def test_all_nodes_exist(opcua_client, config):
+    ns = await opcua_client.get_namespace_index(config["server"]["namespace"])
+    for node_cfg in config["nodes"]:
+        node = opcua_client.get_node(ua.NodeId(node_cfg["node_id"], ns))
+        value = await node.read_value()
+        assert value is not None, f"Node {node_cfg['name']} returned None"
+
+
+async def test_node_data_types(opcua_client, config):
+    ns = await opcua_client.get_namespace_index(config["server"]["namespace"])
+    for node_cfg in config["nodes"]:
+        data_type = node_cfg.get("data_type", "Double")
+        variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
+        node = opcua_client.get_node(ua.NodeId(node_cfg["node_id"], ns))
+        actual_type = await node.read_data_type_as_variant_type()
+        assert actual_type == variant_type, f"{node_cfg['name']}: {actual_type} != {variant_type}"
+
+
+async def test_machine_state_is_string(opcua_client, config):
+    ns = await opcua_client.get_namespace_index(config["server"]["namespace"])
+    node = opcua_client.get_node(ua.NodeId(2001, ns))
     value = await node.read_value()
-    assert isinstance(value, float)
-    assert value == pytest.approx(20.0)
+    assert isinstance(value, str)
+    assert value == config["machine"]["initial_state"]
 
 
-async def test_read_pressure(opcua_client):
-    ns = await opcua_client.get_namespace_index(NAMESPACE)
-    node = opcua_client.get_node(ua.NodeId(1002, ns))
-    value = await node.read_value()
-    assert isinstance(value, float)
-    assert value == pytest.approx(101.3)
-
-
-async def test_write_and_read_back(opcua_client):
-    ns = await opcua_client.get_namespace_index(NAMESPACE)
-    temp_node = opcua_client.get_node(ua.NodeId(1001, ns))
-
-    await temp_node.write_value(22.5)
-    value = await temp_node.read_value()
-    assert value == pytest.approx(22.5)
-
-
-async def test_browse_sensors_folder(opcua_client):
-    ns = await opcua_client.get_namespace_index(NAMESPACE)
+async def test_browse_sensors_folder(opcua_client, config):
+    ns = await opcua_client.get_namespace_index(config["server"]["namespace"])
     objects = opcua_client.nodes.objects
     children = await objects.get_children()
-    sensor_names = []
-    for child in children:
-        name = await child.read_browse_name()
-        if name.NamespaceIndex == ns:
-            sensor_names.append(name.Name)
-    assert "Sensors" in sensor_names
 
-    # Browse inside Sensors folder by finding the actual node
     sensors_node = None
     for child in children:
         name = await child.read_browse_name()
@@ -90,18 +115,6 @@ async def test_browse_sensors_folder(opcua_client):
     for v in variables:
         name = await v.read_browse_name()
         var_names.append(name.Name)
-    assert "Temperature" in var_names
-    assert "Pressure" in var_names
 
-
-async def test_node_data_types(opcua_client):
-    ns = await opcua_client.get_namespace_index(NAMESPACE)
-
-    temp_node = opcua_client.get_node(ua.NodeId(1001, ns))
-    pres_node = opcua_client.get_node(ua.NodeId(1002, ns))
-
-    temp_dtype = await temp_node.read_data_type_as_variant_type()
-    pres_dtype = await pres_node.read_data_type_as_variant_type()
-
-    assert temp_dtype == ua.VariantType.Double
-    assert pres_dtype == ua.VariantType.Double
+    expected = {n["name"] for n in config["nodes"]}
+    assert expected.issubset(set(var_names))
