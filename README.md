@@ -1,0 +1,69 @@
+# OPC-UA Demo Server
+
+A minimal OPC-UA server for testing and development. Provides two simulated sensor values (temperature and pressure) that update every 2 seconds with a random walk pattern.
+
+## Setup
+
+```bash
+# Install dependencies with uv
+uv venv
+uv pip install asyncua
+```
+
+## Run
+
+```bash
+# Run the server
+uv run server.py
+
+# Or run in background with logging
+nohup uv run server.py > server.log 2>&1 &
+```
+
+## Server Info
+
+- **Endpoint**: `opc.tcp://0.0.0.0:4840/opcua/server/`
+- **Namespace**: `http://miimetiq.io` (namespace index: 2)
+- **Update Interval**: Every 2 seconds
+- **Variables**:
+  - **Temperature**: Node ID `ns=2;i=1001` (18-25 C with random walk)
+  - **Pressure**: Node ID `ns=2;i=1002` (100-102 kPa with random walk)
+
+## Connection Examples
+
+From localhost:
+```
+opc.tcp://localhost:4840/opcua/server/
+```
+
+PLC4X connection string (e.g. from Apache NiFi):
+```
+opcua:tcp://localhost:4840/opcua/server?securityPolicy=None
+```
+
+### PLC4X Field Addresses
+
+```
+Temperature: ns=2;i=1001
+Pressure: ns=2;i=1002
+```
+
+## Example: Apache NiFi Plc4xSourceProcessor Configuration
+
+| Property | Value |
+|----------|-------|
+| PLC connection String | `opcua:tcp://<host>:4840/opcua/server?securityPolicy=None` |
+| Address Access Strategy | `property-address` |
+| Request Timeout | `10000` ms |
+| Temperature (dynamic) | `ns=2;i=1001` |
+| Pressure (dynamic) | `ns=2;i=1002` |
+
+## Monitoring
+
+```bash
+# Watch server output
+tail -f server.log | grep "Temperature"
+
+# Check if server is running
+ps aux | grep server.py
+```

@@ -1,0 +1,8 @@
+[project]
+name = "opcua-server"
+version = "0.1.0"
+description = "Simple OPC-UA server for testing"
+requires-python = ">=3.8"
+dependencies = [
+    "asyncua>=1.1.0",
+]
