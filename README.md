@@ -53,3 +53,7 @@ uv sync                         # install dependencies
 uv run opcua-server             # run
 uv run pytest tests/ -v         # test
 ```
+
+## License
+
+[Apache License 2.0](LICENSE). Made by [Oriol Rius](https://oriolrius.cat).

@@ -2,6 +2,8 @@
 name = "opcua-server"
 version = "1.2.1"
 description = "Simple OPC-UA server for testing"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = [
     "asyncua>=1.1.0",
