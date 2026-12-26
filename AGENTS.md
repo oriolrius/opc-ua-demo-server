@@ -36,3 +36,4 @@ docs/                   # configuration.md, default-plant.md
 - Package uses relative imports (`.machine`, `.simulator`, etc.)
 - Config bundled via `importlib.resources`; `--dump-config` to extract
 - Tests use the bundled config, not a root-level file
+- CI (`.github/workflows/tests.yml`): tests on Python 3.11–3.14 with `uv.lock`, and the README quick start with the newest dependencies; also runs weekly

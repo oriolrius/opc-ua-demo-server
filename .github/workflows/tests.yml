@@ -1,0 +1,54 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"  # weekly: a new dependency release can break the quick start
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --locked --python ${{ matrix.python }} pytest tests/ -v
+
+  quick-start:
+    # uvx ignores uv.lock and uses the newest dependencies, as the README command does.
+    name: Quick start (newest dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Start the server with uvx and read a changing value
+        run: |
+          uvx --from . opcua-server > server.log 2>&1 &
+          server=$!
+          read_state() {
+            uvx --from asyncua uaread -u opc.tcp://localhost:4840/opcua/server/ -n "ns=2;i=2001"
+          }
+          for _ in $(seq 60); do
+            state=$(read_state 2>/dev/null) && [[ $state == *STARTING* ]] && break
+            sleep 1
+          done
+          cat server.log
+          echo "State: $state"
+          kill -0 "$server"
+          [[ $state == *STARTING* ]]
