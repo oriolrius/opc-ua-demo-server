@@ -1,81 +1,78 @@
 """
 OPC-UA protocol integration tests.
-Starts a real server and verifies the folder tree and nodes via OPC-UA client.
+Runs the real server (run_server) and verifies it via an OPC-UA client.
 """
+import asyncio
+import contextlib
+import socket
 from importlib import resources
 
 import pytest
 import pytest_asyncio
 import yaml
-from asyncua import Client, Server, ua
+from asyncua import Client, ua
 
-from opcua_server.server import DATA_TYPE_MAP, cast_value
-
-ENDPOINT = "opc.tcp://localhost:4840/opcua/server/"
+from opcua_server.server import DATA_TYPE_MAP, run_server
 
 
-@pytest_asyncio.fixture
-async def config():
+@pytest.fixture
+def config():
     text = resources.files("opcua_server").joinpath("config.yaml").read_text()
-    return yaml.safe_load(text)
+    config = yaml.safe_load(text)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        config["server"]["port"] = s.getsockname()[1]
+    config["server"]["host"] = "127.0.0.1"
+    return config
+
+
+@contextlib.asynccontextmanager
+async def running_client(config):
+    """Start the server and yield a client connected to it."""
+    srv = config["server"]
+    task = asyncio.create_task(run_server(config, "WARNING", None))
+    try:
+        for _ in range(100):
+            if task.done():
+                break
+            try:
+                _, writer = await asyncio.open_connection(srv["host"], srv["port"])
+                writer.close()
+                break
+            except OSError:
+                await asyncio.sleep(0.1)
+        if task.done():
+            task.result()  # raises the startup error of the server
+        url = f"opc.tcp://{srv['host']}:{srv['port']}{srv['endpoint_path']}"
+        async with Client(url) as client:
+            yield client
+    finally:
+        if task.done():
+            task.result()  # raises the error that stopped the server
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @pytest_asyncio.fixture
-async def opcua_server(config):
-    server = Server()
-    await server.init()
-    server.set_endpoint(ENDPOINT)
-    ns = await server.register_namespace(config["server"]["namespace"])
-
-    # Replicate the folder tree creation from server.py
-    folders = {}
-
-    async def get_or_create_folder(path):
-        if path in folders:
-            return folders[path]
-        parts = path.split("/")
-        if len(parts) == 1:
-            folder = await server.nodes.objects.add_object(ns, parts[0])
-        else:
-            parent = await get_or_create_folder("/".join(parts[:-1]))
-            folder = await parent.add_object(ns, parts[-1])
-        folders[path] = folder
-        return folder
-
-    for node_cfg in config["nodes"]:
-        folder_path = node_cfg.get("folder", "Plant")
-        data_type = node_cfg.get("data_type", "Double")
-        variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
-
-        source = node_cfg.get("source", "")
-        if source == "$machine_state":
-            initial = config["machine"]["initial_state"]
-        elif source == "$quality_flag":
-            initial = False
-        elif source == "$alarm_code":
-            initial = 0
-        else:
-            proc_cfg = config.get("process", {}).get(source, {})
-            initial = proc_cfg.get("initial", 0)
-        initial = cast_value(initial, data_type)
-
-        parent = await get_or_create_folder(folder_path)
-        var = await parent.add_variable(
-            ua.NodeId(node_cfg["node_id"], ns), node_cfg["name"],
-            ua.Variant(initial, variant_type),
-        )
-        if node_cfg.get("writable", False):
-            await var.set_writable()
-
-    async with server:
-        yield server
-
-
-@pytest_asyncio.fixture
-async def opcua_client(opcua_server):
-    client = Client(ENDPOINT)
-    async with client:
+async def opcua_client(config):
+    config["timing"]["publish_dt"] = 3600  # keep the initial values
+    async with running_client(config) as client:
         yield client
+
+
+async def test_values_are_published(config):
+    """The simulation loop writes new values to the address space."""
+    config["timing"]["publish_dt"] = 0.1
+    config["machine"]["states"]["STOPPED"]["duration"] = 0.2
+    async with running_client(config) as client:
+        ns = await client.get_namespace_index(config["server"]["namespace"])
+        state = client.get_node(ua.NodeId(2001, ns))
+        for _ in range(100):
+            if await state.read_value() != "STOPPED":
+                return
+            await asyncio.sleep(0.1)
+    pytest.fail("Machine state did not change")
 
 
 async def test_namespace_registered(opcua_client, config):
@@ -99,6 +96,16 @@ async def test_node_data_types(opcua_client, config):
         node = opcua_client.get_node(ua.NodeId(node_cfg["node_id"], ns))
         actual_type = await node.read_data_type_as_variant_type()
         assert actual_type == variant_type, f"{node_cfg['name']}: {actual_type} != {variant_type}"
+
+
+async def test_browse_paths(opcua_client, config):
+    """Clients can find each variable by its browse path."""
+    ns = await opcua_client.get_namespace_index(config["server"]["namespace"])
+    for node_cfg in config["nodes"]:
+        path = [ua.QualifiedName(part, ns) for part in node_cfg["folder"].split("/")]
+        path.append(ua.QualifiedName(node_cfg["name"], 0))
+        node = await opcua_client.nodes.objects.get_child(ua.RelativePath.from_browse_names(path))
+        assert node.nodeid == ua.NodeId(node_cfg["node_id"], ns)
 
 
 async def test_folder_tree_structure(opcua_client, config):

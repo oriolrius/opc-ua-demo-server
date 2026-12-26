@@ -112,8 +112,10 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
         initial = cast_value(initial, data_type)
 
         parent = await get_or_create_folder(folder_path)
-        var = await parent.add_variable(
-            ua.NodeId(node_cfg["node_id"], ns), name,
+        # Browse names stay in namespace 0, as in all earlier releases, so that
+        # clients that use browse paths keep working.
+        var = await parent.add_variable_with_id(
+            ua.NodeId(node_cfg["node_id"], ns), ua.QualifiedName(name, 0),
             ua.Variant(initial, variant_type),
         )
         if node_cfg.get("writable", False):
@@ -148,7 +150,7 @@ async def run_server(config: dict, log_level: str, log_file: str | None):
                     var, data_type = opcua_nodes[name]
                     variant_type, _ = DATA_TYPE_MAP.get(data_type, (ua.VariantType.Double, float))
                     casted = cast_value(value, data_type)
-                    await var.write_value(ua.Variant(casted, variant_type))
+                    await var.write_value(casted, variant_type)
 
             logger.debug("[%s] t=%.0fs %s",
                          sim.machine.state, sim.elapsed,

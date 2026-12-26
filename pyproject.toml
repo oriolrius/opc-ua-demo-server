@@ -4,9 +4,9 @@ version = "1.2.3"
 description = "Simple OPC-UA server for testing"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "asyncua>=2.0,<3",
+    "asyncua>=3.0.1,<4",
     "click>=8.3.1",
     "control>=0.10.2",
     "numpy>=2.2.6",
